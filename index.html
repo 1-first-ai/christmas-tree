@@ -76,6 +76,54 @@
   .btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
   .btn.icon-only{width:38px;padding:0;justify-content:center}
 
+  /* ---------- 合影 · 本地合成 ---------- */
+  .shoot{
+    position:fixed;inset:0;z-index:2147482650;
+    display:flex;align-items:center;justify-content:center;padding:18px;
+    background:rgba(2,7,10,.72);
+    backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);
+    opacity:0;pointer-events:none;transition:opacity .3s;
+  }
+  .shoot.open{opacity:1;pointer-events:auto}
+  .shoot-card{
+    width:min(420px,100%);max-height:calc(100vh - 40px);overflow:auto;
+    padding:20px;border-radius:22px;
+    background:linear-gradient(165deg,rgba(16,32,29,.96),rgba(6,14,13,.98));
+    border:1px solid rgba(255,255,255,.13);
+    box-shadow:0 30px 80px rgba(0,0,0,.65),inset 0 1px 0 rgba(255,255,255,.07);
+    transform:translateY(14px) scale(.985);
+    transition:transform .38s cubic-bezier(.2,.9,.3,1);
+  }
+  .shoot.open .shoot-card{transform:none}
+  .shoot-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+  .shoot-head h2{margin:0;font-size:14px;font-weight:500;letter-spacing:.14em}
+  .shoot-stage{
+    position:relative;width:100%;aspect-ratio:4 / 3;border-radius:14px;overflow:hidden;
+    background:#05100e;border:1px solid rgba(255,255,255,.1);
+  }
+  .shoot-stage video{
+    display:block;width:100%;height:100%;object-fit:cover;
+    transform:scaleX(-1);background:#05100e;
+  }
+  .shoot-frame{
+    position:absolute;inset:0;pointer-events:none;
+    background:radial-gradient(120% 90% at 50% 45%,transparent 52%,rgba(0,0,0,.46) 100%);
+  }
+  .shoot-frame::after{
+    content:'';position:absolute;left:50%;top:50%;width:58%;aspect-ratio:1;
+    transform:translate(-50%,-50%);
+    border:1px dashed rgba(255,217,138,.42);border-radius:8px;
+  }
+  .shoot-note{
+    margin:12px 2px 0;font-size:11px;line-height:1.75;
+    letter-spacing:.04em;color:var(--muted);
+  }
+  .shoot-note b{color:rgba(255,233,182,.92);font-weight:500}
+  .shoot-actions{display:flex;gap:10px;margin-top:16px}
+  .shoot-actions .pill{
+    flex:1;height:40px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;
+  }
+
   /* ---------- bottom dock ---------- */
   /* ---------- 底部输入栏 ---------- */
   #miaoda-html-comment{pointer-events:none !important}
@@ -415,6 +463,10 @@
       <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2.2"/><circle cx="10" cy="17" r="2.2"/></svg>
       <span class="label">定制</span>
     </button>
+    <button class="btn" id="photoBtn" aria-label="和圣诞树合影" title="和圣诞树合影">
+      <svg viewBox="0 0 24 24"><path d="M4 8h3l1.4-2h7.2L17 8h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.4" r="3.3"/></svg>
+      <span class="label">合影</span>
+    </button>
     <button class="btn icon-only" id="saveBtn" aria-label="保存图片" title="保存图片">
       <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.2-4.2M12 15l-4.2-4.2"/><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17"/></svg>
     </button>
@@ -445,6 +497,25 @@
 </div>
 
 <div class="gcursor" id="gcursor"><i></i></div>
+
+<div class="shoot" id="shoot" aria-hidden="true">
+  <div class="shoot-card" role="dialog" aria-modal="true" aria-label="和圣诞树合影">
+    <div class="shoot-head">
+      <h2>和圣诞树合影</h2>
+      <button class="panel-close" id="shootClose" aria-label="关闭">×</button>
+    </div>
+    <div class="shoot-stage">
+      <video id="shootVideo" playsinline autoplay muted></video>
+      <div class="shoot-frame"></div>
+    </div>
+    <p class="shoot-note">画面在这台设备上直接合成并下载，<b>不会上传到任何服务器</b>。确认满意再点拍摄。</p>
+    <p class="shoot-note" id="shootTip" hidden></p>
+    <div class="shoot-actions">
+      <button class="pill" id="shootCancel">取消</button>
+      <button class="pill on" id="shootSnap">拍摄并保存</button>
+    </div>
+  </div>
+</div>
 
 <aside class="panel" id="panel" aria-hidden="true">
   <div class="panel-head">
@@ -2467,6 +2538,190 @@ function saveImage(){
 
 document.getElementById('saveBtn').addEventListener('click', saveImage);
 document.getElementById('saveBtn2').addEventListener('click', saveImage);
+
+/* ---------- 合影：摄像头只在本地合成，不联网 ---------- */
+(function(){
+  var shootEl = document.getElementById('shoot');
+  var video = document.getElementById('shootVideo');
+  var tipEl = document.getElementById('shootTip');
+  var stream = null;
+  var busy = false;
+
+  function setTip(msg){
+    if(!msg){ tipEl.hidden = true; tipEl.textContent = ''; return; }
+    tipEl.hidden = false;
+    tipEl.textContent = msg;
+  }
+
+  function stopStream(){
+    if(stream){
+      stream.getTracks().forEach(function(t){ try{ t.stop(); }catch(e){} });
+      stream = null;
+    }
+    try{ video.srcObject = null; }catch(e){}
+  }
+
+  function closeShoot(){
+    try{
+      if(document.activeElement && shootEl.contains(document.activeElement)) document.activeElement.blur();
+    }catch(e){}
+    shootEl.classList.remove('open');
+    shootEl.setAttribute('aria-hidden', 'true');
+    stopStream();
+    setTip('');
+    busy = false;
+  }
+
+  async function openShoot(){
+    if(typeof openPanel === 'function') openPanel(false);
+    shootEl.classList.add('open');
+    shootEl.setAttribute('aria-hidden', 'false');
+
+    if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      setTip('这个浏览器不支持调用摄像头，换 Chrome / Edge / Safari 试试。');
+      return;
+    }
+    if(stream) return;
+
+    setTip('正在请求摄像头权限…');
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 960 } },
+        audio: false
+      });
+      video.srcObject = stream;
+      try{ await video.play(); }catch(e){}
+      setTip('');
+    }catch(err){
+      var name = err && err.name ? err.name : '';
+      var msg;
+      if(name === 'NotAllowedError' || name === 'SecurityError'){
+        msg = '摄像头权限被拒绝了，点地址栏左边的图标可以重新允许。';
+      }else if(name === 'NotFoundError' || name === 'OverconstrainedError'){
+        msg = '没有找到可用的摄像头。';
+      }else if(name === 'NotReadableError'){
+        msg = '摄像头被别的程序占用了，关掉再试。';
+      }else{
+        msg = '打不开摄像头：' + (err && err.message ? err.message : '未知原因');
+      }
+      setTip(msg);
+    }
+  }
+
+  function roundRect(g, x, y, w, h, r){
+    var rr = Math.min(r, w / 2, h / 2);
+    g.beginPath();
+    g.moveTo(x + rr, y);
+    g.lineTo(x + w - rr, y);
+    g.arcTo(x + w, y, x + w, y + rr, rr);
+    g.lineTo(x + w, y + h - rr);
+    g.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+    g.lineTo(x + rr, y + h);
+    g.arcTo(x, y + h, x, y + h - rr, rr);
+    g.lineTo(x, y + rr);
+    g.arcTo(x, y, x + rr, y, rr);
+    g.closePath();
+  }
+
+  function drawPolaroid(g, W2, H2, vw, vh){
+    var cardW = Math.min(W2 * 0.26, H2 * 0.30, 620);
+    var pad = cardW * 0.062;
+    var photo = cardW - pad * 2;
+    var capH = cardW * 0.155;
+    var cardH = pad * 2 + photo + capH;
+    var mx = W2 * 0.055;
+    var my = H2 * 0.065;
+    var cx0 = W2 - mx - cardW / 2;
+    var cy0 = my + cardH / 2;
+
+    g.save();
+    g.translate(cx0, cy0);
+    g.rotate(5 * Math.PI / 180);
+    g.translate(-cardW / 2, -cardH / 2);
+
+    g.shadowColor = 'rgba(0,0,0,.55)';
+    g.shadowBlur = cardW * 0.10;
+    g.shadowOffsetY = cardW * 0.035;
+    g.fillStyle = '#fbf6ec';
+    roundRect(g, 0, 0, cardW, cardH, cardW * 0.028);
+    g.fill();
+    g.shadowColor = 'transparent';
+    g.shadowBlur = 0;
+    g.shadowOffsetY = 0;
+
+    var cropS = Math.min(vw, vh);
+    var sx = (vw - cropS) / 2;
+    var sy = (vh - cropS) / 2;
+    g.save();
+    roundRect(g, pad, pad, photo, photo, cardW * 0.02);
+    g.clip();
+    g.translate(pad + photo, pad);
+    g.scale(-1, 1);
+    g.drawImage(video, sx, sy, cropS, cropS, 0, 0, photo, photo);
+    g.restore();
+
+    g.strokeStyle = 'rgba(40,30,18,.14)';
+    g.lineWidth = Math.max(1, cardW * 0.0035);
+    roundRect(g, pad, pad, photo, photo, cardW * 0.02);
+    g.stroke();
+
+    g.fillStyle = 'rgba(64,50,32,.72)';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = '400 ' + Math.round(capH * 0.55) + 'px "Cormorant Garamond", Georgia, serif';
+    g.fillText('· ' + new Date().getFullYear() + ' ·', pad + photo / 2, pad + photo + capH * 0.52);
+    g.restore();
+  }
+
+  function snap(){
+    if(busy) return;
+    var vw = video.videoWidth;
+    var vh = video.videoHeight;
+    if(!vw || !vh){
+      setTip('还没有拿到摄像头画面，等画面出来再点拍摄。');
+      return;
+    }
+    busy = true;
+    try{
+      var out = document.createElement('canvas');
+      out.width = cvs.width;
+      out.height = cvs.height;
+      var g = out.getContext('2d');
+      g.drawImage(cvs, 0, 0);
+      drawPolaroid(g, out.width, out.height, vw, vh);
+
+      out.toBlob(function(blob){
+        busy = false;
+        if(!blob){ setTip('生成失败了，再点一次试试。'); return; }
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = 'christmas-photo-' + Date.now() + '.png';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(function(){ URL.revokeObjectURL(a.href); }, 5000);
+        closeShoot();
+        showToast('合影已保存 ✦ 去相册 / 下载里找');
+      }, 'image/png');
+    }catch(e){
+      busy = false;
+      setTip('生成失败：' + (e && e.message ? e.message : '未知错误'));
+    }
+  }
+
+  document.getElementById('photoBtn').addEventListener('click', openShoot);
+  document.getElementById('shootClose').addEventListener('click', closeShoot);
+  document.getElementById('shootCancel').addEventListener('click', closeShoot);
+  document.getElementById('shootSnap').addEventListener('click', snap);
+  video.addEventListener('playing', function(){
+    if(tipEl.textContent && tipEl.textContent.indexOf('正在请求') === 0) setTip('');
+  });
+  shootEl.addEventListener('click', function(e){ if(e.target === shootEl) closeShoot(); });
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'Escape' && shootEl.classList.contains('open')) closeShoot();
+  });
+  window.addEventListener('pagehide', stopStream);
+})();
 
 document.getElementById('resetBtn').addEventListener('click', function(){
   state.message = '';
